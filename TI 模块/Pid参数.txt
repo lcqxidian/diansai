@@ -1,0 +1,109 @@
+
+#include "ti_msp_dl_config.h"     
+#include "OLED.h"
+#include "delay.h"
+#include "Bluetooth.h"
+#include "jy61P.h"
+#include "SG90.h"
+#include "gray_detection.h"
+#include "Motor.h"
+#include "Pid.h"
+#include <stdio.h>
+#include <stdlib.h>
+
+
+typedef struct {
+    double x;   // 状态估计
+    double P;   // 估计误差协方差
+    double Q;   // 过程噪声协方差
+    double R;   // 测量噪声协方差
+    double K;   // 卡尔曼增益
+} KalmanFilter;
+
+
+
+
+PID_HandleTypeDef Motor_Pid;
+PID_HandleTypeDef Yaw_Pid;
+KalmanFilter kf;
+float Pid_Output_Last=0;
+float Pid_Output_Last_Last=0;
+double init_x = 0.0;     // 初始状态估计
+double init_P = 1.0;     // 初始估计误差协方差
+double Q = 0.001;        // 过程噪声协方差
+double R = 0.1;          // 测量噪声协方差
+
+
+
+int Pid_Filt(PID_HandleTypeDef *pid);
+void KalmanFilter_Init(KalmanFilter *kf, double init_x, double init_P, double Q, double R);
+double KalmanFilter_Update(KalmanFilter *kf, double z);
+
+
+int main(void)
+{
+    SYSCFG_DL_init();
+    OLED_Init();
+    jy61P_Init();
+    Motor_Init();
+    PID_Init(&Motor_Pid, 1.6, 0 , 0.2, 0.0, 1000, 2000);
+    PID_Init(&Yaw_Pid, 1, 0.006 , 0.1, 0.0, 1000, 2000);
+    KalmanFilter_Init(&kf, init_x, init_P, Q, R);
+
+    
+    while (1) {
+    // OLED_Clear();
+    
+    // gpio_input_check_channel_12();
+    // PID_Update(&Motor_Pid, Gray_Weight()*100);
+    // Motor_Load(2200- (int)Motor_Pid.output, 2200+ (int)Motor_Pid.output);
+
+    PID_Update(&Yaw_Pid, yaw);
+
+    Motor_Load(2000-50*(int)(KalmanFilter_Update(&kf, Yaw_Pid.output/3)), 2000+50*(int)(KalmanFilter_Update(&kf, Yaw_Pid.output/3)));
+
+    // OLED_Printf(0, 0, 8, "%d",(int)yaw);
+    // OLED_Printf(48, 0, 8, "%d",(int)Motor_Pid.setpoint);
+    // OLED_Printf(0, 16, 8, "%d",(int)Motor_Pid.output);
+    // OLED_Printf(0, 32, 8, "%d",(int)Motor_Pid.error);
+    // OLED_Printf(0, 0, 8, "%d",(int)Motor_Pid.output);
+    // OLED_Printf(0, 16, 8, "%d",120*(int)KalmanFilter_Update(&kf, Motor_Pid.output/120));
+    // OLED_Update();
+
+}
+}
+
+
+int Pid_Filt(PID_HandleTypeDef *pid){
+    return (int)((pid->output+Pid_Output_Last+Pid_Output_Last_Last)/3);
+    Pid_Output_Last = pid->output;
+    Pid_Output_Last_Last = Pid_Output_Last;
+}
+
+
+void KalmanFilter_Init(KalmanFilter *kf, double init_x, double init_P, double Q, double R) {
+    kf->x = init_x;
+    kf->P = init_P;
+    kf->Q = Q;
+    kf->R = R;
+    kf->K = 0.0;
+}
+
+
+double KalmanFilter_Update(KalmanFilter *kf, double z) {
+    // 预测步骤
+    double x_prior = kf->x;
+    double P_prior = kf->P + kf->Q;
+    
+    // 更新步骤
+    kf->K = P_prior / (P_prior + kf->R);
+    kf->x = x_prior + kf->K * (z - x_prior);
+    kf->P = (1 - kf->K) * P_prior;
+    
+    return kf->x;
+}
+
+
+
+
+
